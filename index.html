@@ -1,0 +1,155 @@
+<!doctype html>
+<html lang="ko"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>아이돌 골라보기</title>
+<style>
+:root{--bg:#fff;--fg:#16181d;--sub:#5d6470;--line:#d9dce2;--soft:#f3f4f7;--on:#16181d;--ontext:#fff;--mark:#d43c2f}
+@media (prefers-color-scheme:dark){:root{--bg:#121317;--fg:#eceef2;--sub:#9aa1ad;--line:#2c3038;--soft:#1b1d23;--on:#eceef2;--ontext:#121317}}
+*{box-sizing:border-box}body{margin:0;font:15px/1.5 "Malgun Gothic","Apple SD Gothic Neo",system-ui,sans-serif;background:var(--bg);color:var(--fg)}
+header{display:flex;gap:12px;align-items:center;padding:12px 16px;border-bottom:1px solid var(--line);flex-wrap:wrap}
+h1{font-size:18px;margin:0}h2{font-size:16px;margin:0 0 8px;overflow-wrap:anywhere}
+input[type=search]{flex:1;min-width:200px;padding:9px 12px;font:inherit;color:inherit;background:var(--soft);border:1px solid var(--line);border-radius:8px}
+main{display:grid;grid-template-columns:340px 1fr;gap:16px;padding:16px;max-width:1280px;margin:0 auto}
+@media (max-width:860px){main{grid-template-columns:1fr}#listbox{order:2}}
+#list{list-style:none;margin:0;padding:0;max-height:76vh;overflow:auto;border:1px solid var(--line);border-radius:8px}
+#list li{padding:10px 12px;border-bottom:1px solid var(--line);cursor:pointer}#list li:last-child{border:0}
+#list li[aria-current=true]{background:var(--soft);box-shadow:inset 3px 0 var(--on)}
+#list b{display:block;font-weight:600;overflow-wrap:anywhere}#list small,.hint{color:var(--sub);font-size:13px}
+#frame{aspect-ratio:16/9;background:#000;border-radius:8px;overflow:hidden;min-height:200px}#frame iframe,#player{width:100%;height:100%;border:0}
+#bars{margin:12px 0 4px}.row{display:grid;grid-template-columns:84px 1fr;gap:8px;align-items:center;margin:3px 0;font-size:13px}
+.row span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;text-align:right;color:var(--sub)}.row.on span{color:var(--fg);font-weight:600}
+.bar{position:relative;height:14px;background:var(--soft);border-radius:3px;cursor:pointer;overflow:hidden}
+.bar i{position:absolute;top:0;bottom:0;background:var(--sub);opacity:.45;min-width:2px}.row.on .bar i{background:var(--on);opacity:1}
+.bar.plan{height:6px}.bar.plan i{background:var(--mark);opacity:1}.bar u{position:absolute;top:0;bottom:0;width:2px;background:var(--mark)}
+#members{display:flex;flex-wrap:wrap;gap:8px;margin:12px 0}
+button,select{font:inherit;color:inherit;background:var(--bg);border:1px solid var(--line);border-radius:8px;padding:8px 12px;cursor:pointer}
+button[aria-pressed=true],button.main{background:var(--on);color:var(--ontext);border-color:var(--on)}button:disabled{opacity:.45;cursor:default}
+.opts,.ctl{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:8px 0}label{display:flex;gap:6px;align-items:center}
+#info{color:var(--sub);font-size:13px}#msg{margin:8px 0;min-height:1.5em}footer{padding:16px;color:var(--sub);font-size:12px;text-align:center}
+:focus-visible{outline:2px solid var(--mark);outline-offset:2px}
+</style></head><body>
+<header><h1>아이돌 골라보기</h1><input id="q" type="search" placeholder="그룹, 멤버, 영상 제목 검색" aria-label="검색"></header>
+<main>
+<section id="listbox"><ul id="list"></ul><p class="hint" id="count"></p></section>
+<section id="watch">
+<h2 id="title">영상을 선택하세요</h2>
+<div id="frame"><div id="player"></div></div>
+<div id="msg" role="status"></div>
+<div id="bars"></div>
+<div id="members" aria-label="볼 멤버"></div>
+<div class="opts">
+<select id="mode" aria-label="장면 조건"><option value="any">고른 멤버가 한 명이라도 나오는 장면</option><option value="all">고른 멤버가 모두 함께 나오는 장면</option><option value="only">고른 멤버만 나오는 장면</option></select>
+<select id="focus" aria-label="얼굴 크기"><option value="0">모든 장면</option><option value="0.1">얼굴이 어느 정도 큰 장면</option><option value="0.22">클로즈업만</option></select>
+<label><input type="checkbox" id="scope"> 검색된 영상 전체에서 이어 보기</label>
+</div>
+<div class="ctl"><button class="main" id="go">고른 장면만 보기</button><button id="prev">이전 장면</button><button id="next">다음 장면</button><button id="whole">영상 전체 보기</button><span id="info"></span></div>
+</section>
+</main>
+<footer>영상은 YouTube 플레이어로 재생됩니다. 이 사이트는 영상 파일을 저장하지 않으며, 등장 시간 정보만 제공합니다.</footer>
+<script src="data.js"></script>
+<script>
+const V=(window.IDOL_DATA||{videos:[]}).videos,$=id=>document.getElementById(id),key=p=>p.group+'|'+p.name;
+let shown=V,cur=null,picked=new Set(),plan=[],at=-1,P=null,ready=false,loaded='',pend=null;
+try{picked=new Set(JSON.parse(localStorage.getItem('picked')||'[]'))}catch(e){}
+
+// ---------- 구간 계산 ----------
+const union=(...ls)=>{const o=[];for(const [a,b] of ls.flat().map(x=>[x[0],x[1]]).sort((x,y)=>x[0]-y[0])){const z=o[o.length-1];z&&a<=z[1]?z[1]=Math.max(z[1],b):o.push([a,b])}return o};
+const join=(s,gap)=>{const o=[];for(const [a,b] of s){const z=o[o.length-1];z&&a-z[1]<=gap?z[1]=Math.max(z[1],b):o.push([a,b])}return o};
+const both=(x,y)=>x.flatMap(([a,b])=>y.map(([c,d])=>[Math.max(a,c),Math.min(b,d)])).filter(([a,b])=>a<b).sort((p,q)=>p[0]-q[0]);
+const minus=(x,y)=>{const o=[];for(let [a,b] of x){for(const [c,d] of y){if(d<=a||c>=b)continue;if(c>a)o.push([a,c]);a=Math.max(a,d)}if(a<b)o.push([a,b])}return o};
+function scenes(v){
+  const mode=$('mode').value,size=+$('focus').value,gap=.6,chosen=v.people.filter(p=>picked.has(key(p)));
+  if(!chosen.length||(mode==='all'&&chosen.length<picked.size))return [];
+  const got=chosen.map(p=>join(union(p.parts.filter(x=>x[2]>=size)),gap));
+  let r;
+  if(mode==='all')r=got.reduce(both);
+  else{r=union(...got);if(mode==='only')r=minus(r,union(...v.people.filter(p=>!picked.has(key(p))).map(p=>p.parts)))}
+  return join(r,mode==='only'?0:gap).filter(([a,b])=>b-a>=.3);
+}
+function makePlan(){return ($('scope').checked?shown:cur?[cur]:[]).flatMap(v=>scenes(v).map(([a,b])=>({v,a,b})))}
+
+// ---------- 화면 ----------
+const clock=t=>Math.floor(t/60)+':'+String(Math.floor(t%60)).padStart(2,'0');
+function el(tag,props,...kids){const e=document.createElement(tag);Object.assign(e,props||{});e.append(...kids);return e}
+function search(){
+  const words=$('q').value.toLowerCase().split(/\s+/).filter(Boolean);
+  shown=V.filter(v=>{const t=(v.title+' '+v.group+' '+v.people.map(p=>p.name).join(' ')).toLowerCase();return words.every(w=>t.includes(w))});
+  const list=$('list');list.replaceChildren();
+  for(const v of shown){
+    const li=el('li',{tabIndex:0},el('b',{textContent:v.title}),el('small',{textContent:[v.group,v.people.map(p=>p.name).join(', '),clock(v.duration)].filter(Boolean).join(' · ')}));
+    li.setAttribute('aria-current',v===cur);li.onclick=()=>select(v,true);li.onkeydown=e=>{if(e.key==='Enter')select(v,true)};list.append(li)}
+  $('count').textContent=V.length?`영상 ${shown.length}편`+(shown.length<V.length?` (전체 ${V.length}편 중)`:''):'아직 등록된 영상이 없습니다.';
+  preview();
+}
+function select(v,cue){
+  cur=v;[...$('list').children].forEach((li,i)=>li.setAttribute('aria-current',shown[i]===v));
+  $('title').textContent=v.title;$('msg').textContent='';
+  const m=$('members');m.replaceChildren();
+  for(const p of v.people){
+    const sec=Math.round(union(p.parts).reduce((s,[a,b])=>s+b-a,0)),b=el('button',{textContent:`${p.name} ${sec}초`});
+    b.setAttribute('aria-pressed',picked.has(key(p)));
+    b.onclick=()=>{picked.has(key(p))?picked.delete(key(p)):picked.add(key(p));b.setAttribute('aria-pressed',picked.has(key(p)));
+      try{localStorage.setItem('picked',JSON.stringify([...picked]))}catch(e){}changed()};
+    m.append(b)}
+  if(cue){at=-1;plan=[];open(v,0,false)}
+  preview();
+}
+function changed(){            // 조건이 바뀌면 보던 위치를 기준으로 계획을 다시 세움
+  if(at>=0){const t=time(),v=cur;plan=makePlan();
+    const k=plan.findIndex(s=>s.v===v&&s.b>t);
+    if(k<0){at=plan.length?0:-1;if(at===0)go(0)}else{at=k;if(plan[k].a>t)go(k)}}
+  preview();
+}
+function preview(){
+  const p=at>=0?plan:makePlan(),n=p.length,sum=p.reduce((s,x)=>s+x.b-x.a,0);
+  $('info').textContent=!cur&&!$('scope').checked?'':!picked.size?'보고 싶은 멤버를 고르세요.':!n?'조건에 맞는 장면이 없습니다.':
+    `장면 ${n}개, 모두 ${clock(sum)}`+(at>=0?` · 지금 ${at+1}번째`:'');
+  $('go').disabled=!n;$('whole').disabled=!cur;$('prev').disabled=$('next').disabled=!cur;
+  draw(p);
+}
+function draw(p){
+  const box=$('bars');box.replaceChildren();if(!cur)return;
+  const d=cur.duration||1,bar=(segs,cls)=>{const b=el('div',{className:'bar '+(cls||'')});
+    for(const [x,y] of segs)b.append(el('i',{style:`left:${x/d*100}%;width:${(y-x)/d*100}%`}));
+    b.append(el('u'));b.onclick=e=>{const r=b.getBoundingClientRect();seek((e.clientX-r.left)/r.width*d)};return b};
+  box.append(el('div',{className:'row'},el('span',{textContent:'볼 장면'}),bar(p.filter(s=>s.v===cur).map(s=>[s.a,s.b]),'plan')));
+  for(const q of cur.people)box.append(el('div',{className:'row'+(picked.has(key(q))?' on':'')},el('span',{textContent:q.name}),bar(union(q.parts))));
+  cursor();
+}
+function cursor(){const d=cur&&cur.duration||1,t=time();document.querySelectorAll('.bar u').forEach(u=>u.style.left=Math.min(100,t/d*100)+'%')}
+
+// ---------- YouTube 플레이어 ----------
+const WHY={2:'영상 주소가 올바르지 않습니다.',5:'이 영상은 여기서 재생할 수 없습니다.',100:'삭제되었거나 비공개인 영상입니다.',101:'영상 소유자가 외부 재생을 막아 두었습니다.',150:'영상 소유자가 외부 재생을 막아 두었습니다.'};
+function onYouTubeIframeAPIReady(){P=new YT.Player('player',{width:'100%',height:'100%',playerVars:{playsinline:1,rel:0},events:{
+  onReady(){ready=true;if(cur)open(cur,0,false)},
+  onError(e){const m=$('msg');m.replaceChildren((WHY[e.data]||'재생하지 못했습니다.')+' ',el('a',{href:'https://www.youtube.com/watch?v='+loaded,textContent:'YouTube에서 보기',target:'_blank',rel:'noopener'}));
+    pend=null;if(at>=0){const k=plan.findIndex((s,i)=>i>at&&s.v!==cur);k<0?(at=-1,preview()):go(k)}}}})}
+const time=()=>pend?pend.t:ready&&P.getCurrentTime?P.getCurrentTime()||0:0;
+function open(v,t,play){
+  if(!ready)return;
+  if(loaded!==v.yt){loaded=v.yt;(play?P.loadVideoById:P.cueVideoById).call(P,{videoId:v.yt,startSeconds:t})}
+  else{P.seekTo(t,true);if(play)P.playVideo()}
+  pend={t,at:Date.now()};
+}
+function go(k){at=k;const s=plan[k];if(cur!==s.v)select(s.v,false);open(s.v,s.a,true);preview()}
+function step(d,auto){const k=at+d;if(k>=0&&k<plan.length)go(k);else if(auto){P.pauseVideo();at=-1;preview();$('info').textContent='고른 장면을 모두 봤습니다.'}}
+function seek(t){if(!cur)return;if(at>=0){const k=plan.findIndex(s=>s.v===cur&&s.b>t);if(k>=0){at=k;t=Math.max(t,plan[k].a)}}open(cur,t,false);preview()}
+setInterval(()=>{
+  if(!ready||!P.getPlayerState)return;
+  const st=P.getPlayerState(),t=P.getCurrentTime()||0;
+  if(pend){            // 이동 직후에는 옛 위치가 잠깐 보고되므로 목표 근처에 올 때까지 기다림(광고 중에도 대기)
+    const waited=Date.now()-pend.at,rate=P.getPlaybackRate?P.getPlaybackRate()||1:1;
+    if((st===1||st===2)&&t>=pend.t-.5&&t<=pend.t+waited/1000*rate+1)pend=null;
+    else if(st===0&&waited>1500){pend=null;if(at>=0)step(1,true)}
+    else return}
+  cursor();
+  if(at>=0&&(st===0||(st===1&&t>=plan[at].b-.03)))step(1,true);
+},100);
+$('go').onclick=()=>{plan=makePlan();if(plan.length)go(0)};
+$('whole').onclick=()=>{at=-1;plan=[];open(cur,0,true);preview()};
+$('prev').onclick=()=>at>=0?step(-1):seek(Math.max(0,time()-5));
+$('next').onclick=()=>at>=0?step(1):seek(time()+5);
+$('q').oninput=search;for(const id of ['mode','focus','scope'])$(id).onchange=changed;
+search();if(shown.length)select(shown[0],false);
+</script>
+<script src="https://www.youtube.com/iframe_api"></script>
+</body></html>

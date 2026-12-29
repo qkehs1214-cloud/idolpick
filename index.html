@@ -45,7 +45,8 @@ button[aria-pressed=true],button.main{background:var(--on);color:var(--ontext);b
 </section>
 </main>
 <footer>영상은 YouTube 플레이어로 재생됩니다. 이 사이트는 영상 파일을 저장하지 않으며, 등장 시간 정보만 제공합니다.</footer>
-<script src="data.js"></script>
+<script>/* 시간표는 자주 바뀌므로 브라우저에 저장된 옛 파일 대신 매번 새로 받음 */
+document.write('<script src="data.js?t='+Date.now()+'"><\/script>')</script>
 <script>
 const V=(window.IDOL_DATA||{videos:[]}).videos,$=id=>document.getElementById(id),key=p=>p.group+'|'+p.name;
 let shown=V,cur=null,picked=new Set(),plan=[],at=-1,P=null,ready=false,loaded='',pend=null;
